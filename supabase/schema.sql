@@ -14,6 +14,10 @@ create table if not exists public.sl_items (
   primary key (household, id)
 );
 
+-- Quantité facultative (6, 0.5, 500…) et unité (absente = à la pièce).
+alter table public.sl_items add column if not exists qty numeric check (qty > 0 and qty < 100000);
+alter table public.sl_items add column if not exists unit text check (unit in ('pièce', 'g', 'kg', 'L', 'paquet', 'boîte'));
+
 alter table public.sl_items enable row level security;
 revoke all on public.sl_items from anon, authenticated;
 
@@ -71,24 +75,40 @@ begin
    where household = p_code
      and id in (select jsonb_array_elements_text(p_deletes));
 
-  insert into sl_items (household, id, name, done, updated_at)
-  select distinct on (x->>'id')
-         p_code,
-         x->>'id',
-         left(btrim(x->>'name'), 80),
-         coalesce((x->>'done')::boolean, false),
-         now()
-    from jsonb_array_elements(p_upserts) as x
-   where coalesce(btrim(x->>'name'), '') <> ''
-     and char_length(coalesce(x->>'id', '')) between 1 and 64
-  on conflict (household, id) do update
-     set name = excluded.name, done = excluded.done, updated_at = now();
+  -- Une modification sans clé « qty » (ancienne version de l'appli) garde la quantité connue.
+  with src as (
+    select distinct on (x->>'id')
+           x->>'id' as id,
+           left(btrim(x->>'name'), 80) as name,
+           coalesce((x->>'done')::boolean, false) as done,
+           x ? 'qty' as has_qty,
+           case when x->>'qty' ~ '^[0-9]{1,5}(\.[0-9]{1,3})?$' and (x->>'qty')::numeric > 0
+                then (x->>'qty')::numeric end as qty,
+           case when x->>'unit' in ('pièce', 'g', 'kg', 'L', 'paquet', 'boîte') then x->>'unit' end as unit
+      from jsonb_array_elements(p_upserts) as x
+     where coalesce(btrim(x->>'name'), '') <> ''
+       and char_length(coalesce(x->>'id', '')) between 1 and 64
+  ), upd as (
+    update sl_items i
+       set name = s.name, done = s.done,
+           qty  = case when s.has_qty then s.qty  else i.qty  end,
+           unit = case when s.has_qty then s.unit else i.unit end,
+           updated_at = now()
+      from src s
+     where i.household = p_code and i.id = s.id
+    returning i.id
+  )
+  insert into sl_items (household, id, name, done, qty, unit, updated_at)
+  select p_code, s.id, s.name, s.done, s.qty, s.unit, now()
+    from src s
+   where s.id not in (select id from upd)
+  on conflict (household, id) do nothing;
 
   if (select count(*) from sl_items where household = p_code) > 1000 then
     raise exception 'liste trop longue';
   end if;
 
-  select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'done', done)), '[]'::jsonb)
+  select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'done', done, 'qty', qty, 'unit', unit)), '[]'::jsonb)
     into result
     from sl_items
    where household = p_code;
@@ -234,7 +254,8 @@ begin
   return jsonb_build_object(
     'allowed', true,
     'name',  (select name from sl_households where code = p_code),
-    'items', coalesce((select jsonb_agg(name) from sl_items where household = p_code and not done), '[]'::jsonb),
+    'items', coalesce((select jsonb_agg(jsonb_build_object('name', name, 'qty', qty, 'unit', unit))
+                         from sl_items where household = p_code and not done), '[]'::jsonb),
     'subs',  coalesce((select jsonb_agg(jsonb_build_object('id', sl_push_id(endpoint), 'endpoint', endpoint,
                                                            'keys', jsonb_build_object('p256dh', p256dh, 'auth', auth)))
                          from sl_push_subs where code = p_code), '[]'::jsonb)

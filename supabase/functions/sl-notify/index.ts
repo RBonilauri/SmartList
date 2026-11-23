@@ -27,9 +27,25 @@ const db = createClient(Deno.env.get("SUPABASE_URL") ?? "", Deno.env.get("SUPABA
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
+type Item = string | { name: string; qty?: number | string | null; unit?: string | null };
+
+// « ×6 », « 500 g », « 2 paquets » : même règle que qtyText dans index.html.
+function qtyText(qty: unknown, unit: unknown) {
+  const q = Number(qty);
+  if (qty === null || qty === undefined || !(q > 0)) return "";
+  const n = q.toLocaleString("fr-FR", { maximumFractionDigits: 2 });
+  if (!unit || unit === "pièce") return "×" + n;
+  if (unit === "paquet" || unit === "boîte") return n + " " + unit + (q > 1 ? "s" : "");
+  return n + " " + unit;
+}
+
 // Même mise en forme que l'aperçu et les notifications locales (index.html).
-function format(name: string, items: string[], note = "", from = "") {
-  const sorted = items.map((s) => s.trim()).filter(Boolean).sort(collator.compare);
+function format(name: string, items: Item[], note = "", from = "") {
+  const sorted = items
+    .map((it) => (typeof it === "string" ? { name: it } : it))
+    .filter((it) => it && typeof it.name === "string" && it.name.trim())
+    .sort((a, b) => collator.compare(a.name.trim(), b.name.trim()))
+    .map((it) => [it.name.trim(), qtyText(it.qty, it.unit)].filter(Boolean).join(" "));
   const n = sorted.length;
   const lines = sorted.slice(0, MAX_LINES).map((s) => "• " + s);
   if (n > MAX_LINES) lines.push(`… et ${n - MAX_LINES} autre${n - MAX_LINES > 1 ? "s" : ""}`);

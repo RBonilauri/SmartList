@@ -244,22 +244,24 @@ ul:empty { display: none; }
 }
 .row label { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .row.armed { background: var(--bg); }
-.row.editing label, .row.editing .del { display: none; }
-.row.editing { align-items: center; gap: 8px; padding: 7px 8px 7px 10px; min-height: 54px; }
-.row .edit {
-  flex: 1; min-width: 0; height: 40px; padding: 0 12px;
-  font: inherit; font-weight: 500; color: var(--ink);
-  background: var(--bg); border: 2px solid var(--accent); border-radius: 10px;
+.row .qty {
+  margin-left: auto; flex: none;
+  font-size: .84rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap;
+  color: var(--accent); background: var(--bg); border: 1px solid var(--line); border-radius: 999px;
+  padding: 3px 10px;
 }
-.row .edit:focus { outline: none; }
-.ok {
-  flex: none; width: 40px; height: 40px; padding: 0;
+.done .qty { color: var(--muted); font-weight: 500; }
+.stepper { display: flex; align-items: center; gap: 10px; }
+.stepper .opt-input { text-align: center; font-size: 1.35rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.round {
+  width: 52px; height: 52px; flex: none; padding: 0;
   display: grid; place-items: center;
   border: 0; border-radius: 50%;
   background: var(--accent); color: var(--accent-ink); cursor: pointer;
 }
-.ok svg { width: 20px; height: 20px; }
-body.renaming .fab { display: none; }
+.round svg { width: 22px; height: 22px; }
+#it-units .chip { padding: 0 14px; }
+.link-btn { align-self: flex-start; font: inherit; font-size: .84rem; color: var(--muted); background: none; border: 0; padding: 4px 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .tip { font-size: .84rem; margin-top: 18px; }
 .name { overflow-wrap: anywhere; font-weight: 500; }
 .done .name { text-decoration: line-through; color: var(--muted); font-weight: 400; }
@@ -397,7 +399,7 @@ body.locked main { opacity: .6; pointer-events: none; }
       <h2 id="h-done">Dans le panier <span class="count" id="n-done"></span></h2>
       <ul id="list-done"></ul>
     </section>
-    <p class="hint tip" id="tip" hidden>Appui long sur un ingrédient pour le renommer.</p>
+    <p class="hint tip" id="tip" hidden>Appui long sur un ingrédient pour le modifier ou indiquer une quantité.</p>
   </main>
 </div>
 
@@ -476,6 +478,33 @@ body.locked main { opacity: .6; pointer-events: none; }
     </div>
     <p class="opt-note">L'import fusionne : les ingrédients du fichier s'ajoutent à la liste, sans doublon.</p>
     <input id="import-file" type="file" accept=".json,application/json,text/plain" hidden>
+  </div>
+</dialog>
+
+<dialog class="menu" id="item-sheet" aria-labelledby="item-title">
+  <div class="menu-head">
+    <h3 id="item-title">Modifier l'ingrédient</h3>
+    <button class="icon-btn" id="it-close" type="button" aria-label="Fermer sans enregistrer">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+    </button>
+  </div>
+  <div class="opt">
+    <label class="opt-label" for="it-name">Nom</label>
+    <input class="opt-input" id="it-name" type="text" maxlength="80" autocomplete="off" enterkeyhint="done">
+  </div>
+  <div class="opt">
+    <span class="opt-label" id="lbl-qty">Quantité</span>
+    <div class="stepper" role="group" aria-labelledby="lbl-qty">
+      <button class="round" id="it-minus" type="button" aria-label="Diminuer la quantité"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 12h12"></path></svg></button>
+      <input class="opt-input" id="it-qty" type="text" inputmode="decimal" placeholder="—" aria-label="Quantité" autocomplete="off" maxlength="8" enterkeyhint="done">
+      <button class="round" id="it-plus" type="button" aria-label="Augmenter la quantité"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 6v12M6 12h12"></path></svg></button>
+    </div>
+    <div class="chips" id="it-units" role="group" aria-label="Unité"></div>
+    <button class="link-btn" id="it-clear" type="button">Sans quantité</button>
+  </div>
+  <div class="opt">
+    <p class="opt-note" id="it-msg" role="status"></p>
+    <button class="send-go" id="it-save" type="button">Enregistrer</button>
   </div>
 </dialog>
 
@@ -558,7 +587,7 @@ body.locked main { opacity: .6; pointer-events: none; }
   var current = null;         // liste affichée
   var items = new Map();      // ses ingrédients : id -> { name, done }
   var panelMode = null;       // null | "search" | "add"
-  var editingId = null;       // ingrédient en cours de renommage
+
   var mode = "pending";       // pending | sync | local | readonly
   var stale = false;
   var col = null;             // collection db
@@ -588,12 +617,28 @@ body.locked main { opacity: .6; pointer-events: none; }
       if (ids.length < 2) return;
       ids.sort(function (a, b) { return map.get(b).name.length - map.get(a).name.length || (a < b ? -1 : 1); });
       var keep = map.get(ids[0]), done = ids.every(function (id) { return map.get(id).done; });
-      if (keep.done !== done) { keep.done = done; if (pending) pending.set(ids[0], { name: keep.name, done: done }); }
+      if (keep.done !== done) { keep.done = done; if (pending) pending.set(ids[0], itemOp(keep)); }
       ids.slice(1).forEach(function (id) { map.delete(id); if (pending) pending.set(id, { del: true }); });
       changed = true;
     });
     return changed;
   }
+  // Quantité facultative : nombre > 0 et unité parmi UNITS (absente = à la pièce).
+  var UNITS = ["pièce", "g", "kg", "L", "paquet", "boîte"];
+  var STEP = { "pièce": 1, g: 50, kg: 0.5, L: 0.5, paquet: 1, "boîte": 1 };
+  function validQty(q) { q = Number(q); return q > 0 && q < 100000 ? Math.round(q * 1000) / 1000 : null; }
+  function validUnit(u) { return UNITS.indexOf(u) !== -1 ? u : null; }
+  function fmtNum(n) { return n.toLocaleString("fr-FR", { maximumFractionDigits: 3, useGrouping: false }); }
+  // « ×6 », « 500 g », « 2 paquets » : même règle que la fonction sl-notify.
+  function qtyText(qty, unit) {
+    if (qty == null || !(qty > 0)) return "";
+    var n = qty.toLocaleString("fr-FR", { maximumFractionDigits: 2 });
+    if (!unit || unit === "pièce") return "×" + n;
+    if (unit === "paquet" || unit === "boîte") return n + " " + unit + (qty > 1 ? "s" : "");
+    return n + " " + unit;
+  }
+  function itemOp(v) { return { name: v.name, done: !!v.done, qty: v.qty == null ? null : v.qty, unit: v.qty == null ? null : v.unit || null }; }
+  function asItem(o) { return { name: String(o.name).slice(0, 80), done: !!o.done, qty: validQty(o.qty), unit: validQty(o.qty) == null ? null : validUnit(o.unit) }; }
   function clean(s) {
     s = String(s).replace(/\s+/g, " ").trim().slice(0, 80);
     return s ? s.charAt(0).toLocaleUpperCase("fr") + s.slice(1) : "";
@@ -610,7 +655,7 @@ body.locked main { opacity: .6; pointer-events: none; }
   function setCurrent(l) { current = l; items = l.items; }
   function fill(map, pairs) {
     (Array.isArray(pairs) ? pairs : []).forEach(function (p) {
-      if (p && typeof p[0] === "string" && p[1] && typeof p[1].name === "string") map.set(p[0], { name: p[1].name.slice(0, 80), done: !!p[1].done });
+      if (p && typeof p[0] === "string" && p[1] && typeof p[1].name === "string") map.set(p[0], asItem(p[1]));
     });
   }
   function fillPending(map, pairs) {
@@ -674,26 +719,26 @@ body.locked main { opacity: .6; pointer-events: none; }
   }
   function canEdit() { return mode === "sync" || mode === "local"; }
 
-  function create(name, done) {
+  function create(name, done, qty, unit) {
     done = !!done;
     if (mode === "sync") { var ref = col.doc(); dbWrite(ref.id, function () { return ref.set({ name: name, done: done }); }); }
-    else { var id = newId(); items.set(id, { name: name, done: done }); mark(id, { name: name, done: done }); saveCache(); render(); }
+    else { var id = newId(), v = asItem({ name: name, done: done, qty: qty, unit: unit }); items.set(id, v); mark(id, itemOp(v)); saveCache(); render(); }
   }
   function setDone(id, done) {
     if (mode === "sync") dbWrite(id, function () { return col.doc(id).update({ done: done }); });
-    else { var it = items.get(id); if (it) { it.done = done; mark(id, { name: it.name, done: done }); saveCache(); render(); } }
+    else { var it = items.get(id); if (it) { it.done = done; mark(id, itemOp(it)); saveCache(); render(); } }
   }
   function remove(id) {
     if (mode === "sync") dbWrite(id, function () { return col.doc(id).delete(); });
     else { items.delete(id); mark(id, { del: true }); saveCache(); render(); }
   }
-  function rename(id, name) {
-    if (mode === "sync") dbWrite(id, function () { return col.doc(id).update({ name: name }); });
-    else { var it = items.get(id); if (it) { it.name = name; mark(id, { name: name, done: it.done }); saveCache(); render(); } }
+  function updateItem(id, name, qty, unit) {
+    if (mode === "sync") dbWrite(id, function () { return col.doc(id).update({ name: name, qty: qty, unit: unit }); });
+    else { var it = items.get(id); if (it) { it.name = name; it.qty = qty; it.unit = unit; mark(id, itemOp(it)); saveCache(); render(); } }
   }
   function restore(id, data) {
-    if (mode === "sync") dbWrite(id, function () { return col.doc(id).set({ name: data.name, done: data.done }); });
-    else { items.set(id, { name: data.name, done: data.done }); mark(id, { name: data.name, done: data.done }); saveCache(); render(); }
+    if (mode === "sync") dbWrite(id, function () { return col.doc(id).set(itemOp(data)); });
+    else { var v = asItem(data); items.set(id, v); mark(id, itemOp(v)); saveCache(); render(); }
   }
 
   /* ---------- listes partagées (foyer) via Supabase ---------- */
@@ -714,10 +759,14 @@ body.locked main { opacity: .6; pointer-events: none; }
   function applyServer(l, rows) {
     var next = new Map();
     rows.forEach(function (r) {
-      if (r && typeof r.id === "string" && typeof r.name === "string" && r.name.trim()) next.set(r.id, { name: r.name.slice(0, 80), done: !!r.done });
+      if (r && typeof r.id === "string" && typeof r.name === "string" && r.name.trim()) next.set(r.id, asItem(r));
     });
     l.pending.forEach(function (op, id) {
-      if (op.del) next.delete(id); else next.set(id, { name: op.name, done: !!op.done });
+      if (op.del) { next.delete(id); return; }
+      // Une modification enregistrée par une version sans quantités garde celle du serveur.
+      var known = next.get(id), v = asItem(op);
+      if (!("qty" in op) && known) { v.qty = known.qty; v.unit = known.unit; }
+      next.set(id, v);
     });
     // Deux téléphones ont pu ajouter le même ingrédient chacun de son côté.
     var dup = dedupe(next, l.pending);
@@ -732,7 +781,9 @@ body.locked main { opacity: .6; pointer-events: none; }
     l.syncing = true;
     var sent = new Map(l.pending), sentName = l.pendingName, sentColor = l.pendingColor, ups = [], dels = [];
     sent.forEach(function (op, id) {
-      if (op.del) dels.push(id); else ups.push({ id: id, name: op.name, done: !!op.done });
+      if (op.del) dels.push(id);
+      else if ("qty" in op) ups.push({ id: id, name: op.name, done: !!op.done, qty: op.qty, unit: op.unit });
+      else ups.push({ id: id, name: op.name, done: !!op.done });
     });
     var body = { p_code: l.code, p_upserts: ups, p_deletes: dels };
     if (sentName) body.p_name = sentName;
@@ -802,7 +853,7 @@ body.locked main { opacity: .6; pointer-events: none; }
   function shareCurrent() {
     var l = current;
     l.code = newHouseCode();
-    l.items.forEach(function (v, id) { l.pending.set(id, { name: v.name, done: v.done }); });
+    l.items.forEach(function (v, id) { l.pending.set(id, itemOp(v)); });
     l.pendingName = l.name;
     l.pendingColor = l.color;
     saveCache(); render(); menuUi();
@@ -943,6 +994,8 @@ body.locked main { opacity: .6; pointer-events: none; }
     var name = document.createElement("span");
     name.className = "name"; name.textContent = it.name;
     label.append(cb, name);
+    var qt = qtyText(it.qty, it.unit);
+    if (qt) { var pill = document.createElement("span"); pill.className = "qty"; pill.textContent = qt; label.append(pill); }
     var del = document.createElement("button");
     del.type = "button"; del.className = "del";
     del.setAttribute("aria-label", "Supprimer " + it.name);
@@ -952,8 +1005,6 @@ body.locked main { opacity: .6; pointer-events: none; }
   }
 
   function render() {
-    // Pendant un renommage, on ne reconstruit pas la liste sous les doigts.
-    if (editingId) { if (items.has(editingId)) return; editingId = null; document.body.classList.remove("renaming"); }
     var typed = panelMode ? els.field.value : "";
     var q = norm(typed), qKey = q ? dupKey(typed) : "";
     var all = [], exact = false, totalTodo = 0;
@@ -961,7 +1012,7 @@ body.locked main { opacity: .6; pointer-events: none; }
       if (!v.done) totalTodo++;
       var k = norm(v.name);
       if (q && dupKey(v.name) === qKey) exact = true;
-      if (!q || k.indexOf(q) !== -1) all.push({ id: id, name: v.name, done: v.done });
+      if (!q || k.indexOf(q) !== -1) all.push({ id: id, name: v.name, done: v.done, qty: v.qty, unit: v.unit });
     });
     all.sort(function (a, b) { return collator.compare(a.name, b.name); });
     var todo = all.filter(function (i) { return !i.done; });
@@ -1041,7 +1092,7 @@ body.locked main { opacity: .6; pointer-events: none; }
     if (!btn || !canEdit()) return;
     var id = btn.closest(".row").dataset.id, it = items.get(id);
     if (!it) return;
-    var copy = { name: it.name, done: it.done };
+    var copy = itemOp(it);
     remove(id);
     toast(copy.name + " supprimé", "Annuler", function () { restore(id, copy); });
   }
@@ -1050,7 +1101,7 @@ body.locked main { opacity: .6; pointer-events: none; }
     ul.addEventListener("click", onClick);
   });
 
-  /* ---------- renommer : appui long sur un ingrédient ---------- */
+  /* ---------- modifier : appui long sur un ingrédient ---------- */
   var press = null, suppressUntil = 0;
   function clearPress() {
     if (!press) return;
@@ -1058,53 +1109,79 @@ body.locked main { opacity: .6; pointer-events: none; }
     press.li.classList.remove("armed");
     press = null;
   }
-  function startEdit(li) {
-    var id = li.dataset.id, it = items.get(id);
-    if (!it || !canEdit()) return;
-    editingId = id;
-    li.classList.add("editing");
-    var inp = document.createElement("input");
-    inp.className = "edit"; inp.type = "text"; inp.maxLength = 80; inp.value = it.name;
-    inp.setAttribute("aria-label", "Renommer " + it.name);
-    inp.setAttribute("enterkeyhint", "done"); inp.setAttribute("autocomplete", "off");
-    var ok = document.createElement("button");
-    ok.type = "button"; ok.className = "ok";
-    ok.setAttribute("aria-label", "Valider le nouveau nom");
-    ok.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>';
-    ok.addEventListener("click", function () { finishEdit(true); });
-    li.append(inp, ok);
-    document.body.classList.add("renaming");
-    inp.addEventListener("keydown", function (e) {
-      if (e.key === "Enter") { e.preventDefault(); finishEdit(true); }
-      else if (e.key === "Escape") cancelEdit();
-    });
-    inp.addEventListener("blur", function () { setTimeout(function () { var a = document.activeElement; if (editingId === id && a !== inp && !(a && a.classList.contains("ok"))) finishEdit(false); }, 0); });
-    inp.focus();
-    try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {}
-    setTimeout(function () { if (inp.isConnected) inp.scrollIntoView({ block: "center", behavior: "smooth" }); }, 300);
+  var itemSheet = $("item-sheet"), editId = null, editUnit = "pièce";
+  function parseQty(s) {
+    s = String(s).replace(",", ".").replace(/\s+/g, "");
+    if (!s) return null;
+    var n = Number(s);
+    return n > 0 && n < 100000 ? Math.round(n * 1000) / 1000 : NaN;
   }
-  function endEdit() { editingId = null; document.body.classList.remove("renaming"); }
-  function cancelEdit() { endEdit(); render(); }
-  // stay : en cas de nom déjà pris, on reste en édition (validation au clavier) au lieu d'annuler.
-  function finishEdit(stay) {
-    var id = editingId, it = items.get(id), inp = document.querySelector(".row.editing .edit");
-    if (!id) return;
-    if (!it || !inp) { cancelEdit(); return; }
-    var name = clean(inp.value);
-    if (!name || name === it.name) { cancelEdit(); return; }
+  function unitsUi() {
+    var box = $("it-units");
+    box.replaceChildren.apply(box, UNITS.map(function (u) {
+      var b = document.createElement("button");
+      b.type = "button"; b.className = "chip"; b.textContent = u;
+      b.setAttribute("aria-pressed", String(u === editUnit));
+      b.addEventListener("click", function () {
+        editUnit = u; unitsUi();
+        if (parseQty($("it-qty").value) == null) $("it-qty").value = fmtNum(STEP[u]);
+      });
+      return b;
+    }));
+  }
+  function openItem(id) {
+    var it = items.get(id);
+    if (!it || !canEdit()) return;
+    editId = id;
+    $("it-name").value = it.name;
+    $("it-qty").value = it.qty == null ? "" : fmtNum(it.qty);
+    editUnit = it.unit || "pièce";
+    $("it-msg").textContent = "";
+    unitsUi();
+    if (itemSheet.showModal) itemSheet.showModal(); else itemSheet.setAttribute("open", "");
+  }
+  function closeItem() { editId = null; if (itemSheet.close) itemSheet.close(); else itemSheet.removeAttribute("open"); }
+  function stepQty(dir) {
+    var cur = parseQty($("it-qty").value), st = STEP[editUnit] || 1;
+    if (isNaN(cur)) cur = null;
+    var n = cur == null ? (dir > 0 ? st : null) : Math.round((cur + dir * st) * 1000) / 1000;
+    if (n != null && n <= 0) n = null;
+    $("it-qty").value = n == null ? "" : fmtNum(n);
+    $("it-msg").textContent = "";
+  }
+  function saveItem() {
+    var id = editId, it = items.get(id);
+    if (!it) { closeItem(); toast("Cet ingrédient a été supprimé entre-temps."); return; }
+    var name = clean($("it-name").value);
+    if (!name) { $("it-msg").textContent = "Donne un nom à l'ingrédient."; $("it-name").focus(); return; }
+    var qty = parseQty($("it-qty").value);
+    if (isNaN(qty)) { $("it-msg").textContent = "Quantité invalide : un nombre comme 6 ou 0,5."; $("it-qty").focus(); return; }
     var key = dupKey(name), clash = null;
     items.forEach(function (v, other) { if (other !== id && dupKey(v.name) === key) clash = v; });
     if (clash) {
-      toast("« " + clash.name + " » existe déjà" + (clash.done ? " (dans le panier)" : " dans la liste"));
-      if (stay) inp.focus(); else cancelEdit();
+      $("it-msg").textContent = "« " + clash.name + " » existe déjà" + (clash.done ? " (dans le panier)." : " dans la liste.");
+      $("it-name").focus();
       return;
     }
-    endEdit();
-    rename(id, name);
+    var unit = qty == null ? null : editUnit;
+    closeItem();
+    if (name !== it.name || qty !== (it.qty == null ? null : it.qty) || unit !== (it.qty == null ? null : it.unit || null)) updateItem(id, name, qty, unit);
   }
+  $("it-close").addEventListener("click", closeItem);
+  itemSheet.addEventListener("click", function (e) { if (e.target === itemSheet) closeItem(); });
+  itemSheet.addEventListener("close", function () { editId = null; });
+  $("it-minus").addEventListener("click", function () { stepQty(-1); });
+  $("it-plus").addEventListener("click", function () { stepQty(1); });
+  $("it-clear").addEventListener("click", function () { $("it-qty").value = ""; $("it-msg").textContent = ""; });
+  $("it-save").addEventListener("click", saveItem);
+  ["it-name", "it-qty"].forEach(function (f) {
+    $(f).addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); saveItem(); } });
+    $(f).addEventListener("input", function () { $("it-msg").textContent = ""; });
+  });
+
   function onPressStart(e) {
     var label = e.target.closest(".row label");
-    if (!label || editingId || !canEdit() || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (!label || !canEdit() || (e.pointerType === "mouse" && e.button !== 0)) return;
     clearPress();
     var li = label.parentNode;
     press = { li: li, x: e.clientX, y: e.clientY, armed: false, t: setTimeout(function () {
@@ -1121,20 +1198,16 @@ body.locked main { opacity: .6; pointer-events: none; }
     if (press && (Math.abs(e.clientX - press.x) > 10 || Math.abs(e.clientY - press.y) > 10)) clearPress();
   });
   document.addEventListener("pointercancel", clearPress);
-  // L'édition démarre au relâchement, pour que le clavier s'ouvre aussi sur iPhone.
   document.addEventListener("pointerup", function () {
     if (!press) return;
     var li = press.armed ? press.li : null;
     clearPress();
-    if (li && li.isConnected) { suppressUntil = Date.now() + 400; startEdit(li); }
+    if (li && li.isConnected) { suppressUntil = Date.now() + 400; openItem(li.dataset.id); }
   });
   // Le relâchement d'un appui long ne doit pas cocher la ligne.
   document.addEventListener("click", function (e) {
-    if (Date.now() < suppressUntil && !e.target.closest(".edit")) { e.preventDefault(); e.stopPropagation(); }
+    if (Date.now() < suppressUntil && !e.target.closest("dialog")) { e.preventDefault(); e.stopPropagation(); }
   }, true);
-  document.addEventListener("pointerdown", function (e) {
-    if (editingId && !e.target.closest(".row.editing")) finishEdit(false);
-  });
 
   /* ---------- options ---------- */
   var SETTINGS_KEY = "courses-reglages-v1";
@@ -1186,7 +1259,7 @@ body.locked main { opacity: .6; pointer-events: none; }
   }
   function exportList() {
     var data = { app: "SmartList", version: 1, list: current.name, exportedAt: new Date().toISOString(), items: [] };
-    items.forEach(function (v) { data.items.push({ name: v.name, done: v.done }); });
+    items.forEach(function (v) { data.items.push(itemOp(v)); });
     data.items.sort(function (a, b) { return collator.compare(a.name, b.name); });
     var text = JSON.stringify(data, null, 2);
     var fname = "courses-" + new Date().toISOString().slice(0, 10) + ".json";
@@ -1222,7 +1295,7 @@ body.locked main { opacity: .6; pointer-events: none; }
       if (!name) return;
       var done = !!(x && x.done), k = dupKey(name), ex = byKey.get(k);
       seen++;
-      if (!ex) { create(name, done); byKey.set(k, { id: null, done: done }); added++; }
+      if (!ex) { create(name, done, x && x.qty, x && x.unit); byKey.set(k, { id: null, done: done }); added++; }
       else if (ex.id && ex.done !== done) setDone(ex.id, done);
     });
     if (!seen) toast("Aucun ingrédient dans ce fichier.");
@@ -1329,7 +1402,7 @@ body.locked main { opacity: .6; pointer-events: none; }
       return Array.prototype.map.call(new Uint8Array(b), function (x) { return (x < 16 ? "0" : "") + x.toString(16); }).join("").slice(0, 16);
     });
   }
-  function todoNames(l) { var a = []; l.items.forEach(function (v) { if (!v.done) a.push(v.name); }); return a; }
+  function todoNames(l) { var a = []; l.items.forEach(function (v) { if (!v.done) a.push([v.name, qtyText(v.qty, v.unit)].filter(Boolean).join(" ")); }); return a; }
 
   // Inscrit ce téléphone pour les listes partagées qu'il contient.
   function registerPush(sub) {
