@@ -153,6 +153,18 @@ h1 {
   padding: 12px 14px;
 }
 .panel input::placeholder { color: var(--muted); }
+.field-wrap { position: relative; flex: 1; min-width: 0; display: flex; }
+.field-wrap input { padding-right: 48px; }
+.field-wrap input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.clear {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  width: 36px; height: 36px; padding: 0;
+  display: grid; place-items: center;
+  border: 0; border-radius: 50%;
+  background: var(--bg); color: var(--muted); cursor: pointer;
+}
+.clear svg { width: 18px; height: 18px; }
+.clear[hidden] { display: none; }
 .btn {
   font: inherit; font-weight: 600;
   border: 0; border-radius: 12px;
@@ -219,6 +231,9 @@ h2 .count { font-family: var(--font-body); font-variant-numeric: tabular-nums; l
 }
 .send-go:disabled { opacity: .45; cursor: default; }
 #send-sheet .opt { gap: 10px; }
+#del-sheet .opt-row .send-go { flex: 1; width: auto; min-height: 48px; }
+.send-go.danger { background: var(--danger); color: var(--surface); }
+#del-sheet .del-text { font-size: 1rem; color: var(--ink); overflow-wrap: anywhere; }
 
 ul { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
 ul:empty { display: none; }
@@ -379,7 +394,10 @@ body.locked main { opacity: .6; pointer-events: none; }
       </button>
     </div>
     <form class="panel" id="panel" hidden autocomplete="off">
-      <input id="field" type="text" enterkeyhint="done" maxlength="80" autocapitalize="sentences" spellcheck="false" aria-label="Rechercher">
+      <div class="field-wrap">
+        <input id="field" type="text" enterkeyhint="done" maxlength="80" autocapitalize="sentences" spellcheck="false" aria-label="Rechercher">
+        <button class="clear" id="field-clear" type="button" aria-label="Effacer le texte" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"></path></svg></button>
+      </div>
       <button class="btn" id="btn-submit" type="submit" hidden>Ajouter</button>
     </form>
   </header>
@@ -447,10 +465,12 @@ body.locked main { opacity: .6; pointer-events: none; }
     <span class="opt-label">Notifications</span>
     <p class="opt-note">« Envoyer la liste » notifie tous les téléphones d'une liste partagée. Chacun doit activer les notifications une fois pour les recevoir.</p>
     <button class="opt-btn" id="notif-enable" type="button">Activer sur ce téléphone</button>
-    <div class="opt-row" id="notif-name-row" hidden>
-      <input class="opt-input" id="notif-name" type="text" placeholder="Ton prénom" aria-label="Prénom affiché aux autres" autocomplete="given-name" maxlength="30">
+    <span class="opt-label" id="lbl-nick">Ton surnom, vu par les autres</span>
+    <div class="opt-row" id="notif-name-row" role="group" aria-labelledby="lbl-nick">
+      <input class="opt-input" id="notif-name" type="text" placeholder="Ton prénom" aria-label="Surnom affiché aux autres" autocomplete="off" maxlength="30">
       <button class="opt-btn" id="notif-name-save" type="button">Enregistrer</button>
     </div>
+    <button class="link-btn" id="notif-name-dice" type="button">Tirer un autre surnom au hasard</button>
     <p class="opt-note" id="notif-note" role="status"></p>
   </div>
   <div class="opt">
@@ -478,6 +498,19 @@ body.locked main { opacity: .6; pointer-events: none; }
     </div>
     <p class="opt-note">L'import fusionne : les ingrédients du fichier s'ajoutent à la liste, sans doublon.</p>
     <input id="import-file" type="file" accept=".json,application/json,text/plain" hidden>
+  </div>
+</dialog>
+
+<dialog class="menu" id="del-sheet" aria-labelledby="del-title" aria-describedby="del-text">
+  <div class="menu-head">
+    <h3 id="del-title">Supprimer l'ingrédient ?</h3>
+  </div>
+  <div class="opt">
+    <p class="opt-note del-text" id="del-text"></p>
+    <div class="opt-row">
+      <button class="opt-btn wide" id="del-cancel" type="button">Annuler</button>
+      <button class="send-go danger" id="del-ok" type="button">Supprimer</button>
+    </div>
   </div>
 </dialog>
 
@@ -969,6 +1002,7 @@ body.locked main { opacity: .6; pointer-events: none; }
     else if (found) { toast(found.v.name + " est déjà dans la liste"); }
     else { create(name); }
     els.field.value = "";
+    clearUi();
     render();
   }
 
@@ -1039,6 +1073,7 @@ body.locked main { opacity: .6; pointer-events: none; }
     if (offer) els.addInline.textContent = "+ Ajouter « " + clean(typed) + " » à la liste";
   }
 
+  function clearUi() { $("field-clear").hidden = !els.field.value; }
   function openPanel(m) {
     panelMode = panelMode === m ? null : m;
     els.panel.hidden = !panelMode;
@@ -1049,11 +1084,11 @@ body.locked main { opacity: .6; pointer-events: none; }
       var add = panelMode === "add";
       els.field.placeholder = add ? "Nouvel ingrédient" : "Rechercher dans la liste";
       els.field.setAttribute("aria-label", add ? "Nouvel ingrédient" : "Rechercher dans la liste");
-      els.field.type = add ? "text" : "search";
       els.field.focus();
     } else {
       els.field.value = "";
     }
+    clearUi();
     render();
   }
 
@@ -1072,7 +1107,12 @@ body.locked main { opacity: .6; pointer-events: none; }
   els.bSearch.addEventListener("click", function () { openPanel("search"); });
   els.bAdd.addEventListener("click", function () { openPanel("add"); });
   els.bAll.addEventListener("click", checkAll);
-  els.field.addEventListener("input", render);
+  els.field.addEventListener("input", function () { clearUi(); render(); });
+  $("field-clear").addEventListener("click", function () {
+    els.field.value = "";
+    clearUi(); render();
+    els.field.focus();
+  });
   els.field.addEventListener("keydown", function (e) { if (e.key === "Escape") { openPanel(panelMode); } });
   els.panel.addEventListener("submit", function (e) {
     e.preventDefault();
@@ -1092,10 +1132,28 @@ body.locked main { opacity: .6; pointer-events: none; }
     if (!btn || !canEdit()) return;
     var id = btn.closest(".row").dataset.id, it = items.get(id);
     if (!it) return;
-    var copy = itemOp(it);
-    remove(id);
-    toast(copy.name + " supprimé", "Annuler", function () { restore(id, copy); });
+    askDelete(id);
   }
+  // Confirmation avant suppression, à la place du message « Annuler ».
+  var delSheet = $("del-sheet"), delId = null;
+  function askDelete(id) {
+    var it = items.get(id);
+    if (!it) return;
+    delId = id;
+    var qt = qtyText(it.qty, it.unit);
+    $("del-text").textContent = "« " + it.name + (qt ? " " + qt : "") + " » sera retiré de la liste" + (current.code ? " pour tout le foyer." : ".");
+    if (delSheet.showModal) delSheet.showModal(); else delSheet.setAttribute("open", "");
+    $("del-cancel").focus();
+  }
+  function closeDelete() { delId = null; if (delSheet.close) delSheet.close(); else delSheet.removeAttribute("open"); }
+  $("del-cancel").addEventListener("click", closeDelete);
+  delSheet.addEventListener("click", function (e) { if (e.target === delSheet) closeDelete(); });
+  delSheet.addEventListener("close", function () { delId = null; });
+  $("del-ok").addEventListener("click", function () {
+    var id = delId;
+    closeDelete();
+    if (id && items.has(id) && canEdit()) remove(id);
+  });
   [els.todo, els.done].forEach(function (ul) {
     ul.addEventListener("change", onChange);
     ul.addEventListener("click", onClick);
@@ -1393,6 +1451,48 @@ body.locked main { opacity: .6; pointer-events: none; }
   }
   var DEVICE_KEY = "smartlist-appareil-v1", deviceName = "";
   try { deviceName = (localStorage.getItem(DEVICE_KEY) || "").slice(0, 30); } catch (e) {}
+  // Surnom par défaut : un animal (m = masculin, f = féminin) suivi d'un adjectif accordé.
+  var ANIMALS = [
+    ["Panda", "m"], ["Blaireau", "m"], ["Hérisson", "m"], ["Lama", "m"], ["Ornithorynque", "m"],
+    ["Paresseux", "m"], ["Raton laveur", "m"], ["Hamster", "m"], ["Pingouin", "m"], ["Koala", "m"],
+    ["Wombat", "m"], ["Castor", "m"], ["Dromadaire", "m"], ["Morse", "m"], ["Yack", "m"],
+    ["Suricate", "m"], ["Tapir", "m"], ["Capybara", "m"], ["Crapaud", "m"], ["Homard", "m"],
+    ["Poulpe", "m"], ["Lémurien", "m"], ["Hibou", "m"], ["Toucan", "m"], ["Dindon", "m"],
+    ["Sanglier", "m"], ["Putois", "m"], ["Furet", "m"], ["Escargot", "m"], ["Axolotl", "m"],
+    ["Souris", "f"], ["Loutre", "f"], ["Girafe", "f"], ["Autruche", "f"], ["Mouette", "f"],
+    ["Chèvre", "f"], ["Poule", "f"], ["Belette", "f"], ["Taupe", "f"], ["Limace", "f"],
+    ["Grenouille", "f"], ["Chouette", "f"], ["Vache", "f"], ["Mangouste", "f"], ["Gazelle", "f"],
+    ["Otarie", "f"], ["Pieuvre", "f"], ["Tortue", "f"], ["Marmotte", "f"], ["Oie", "f"],
+    ["Hyène", "f"], ["Chauve-souris", "f"], ["Fourmi", "f"], ["Coccinelle", "f"], ["Licorne", "f"],
+    ["Sardine", "f"], ["Crevette", "f"], ["Méduse", "f"], ["Musaraigne", "f"], ["Moufette", "f"]
+  ];
+  var ADJECTIVES = [
+    ["malfaisant", "malfaisante"], ["aigri", "aigrie"], ["grognon", "grognonne"], ["ronchon", "ronchonne"],
+    ["maladroit", "maladroite"], ["distrait", "distraite"], ["gourmand", "gourmande"], ["râleur", "râleuse"],
+    ["farceur", "farceuse"], ["boudeur", "boudeuse"], ["frileux", "frileuse"], ["chafouin", "chafouine"],
+    ["espiègle", "espiègle"], ["désabusé", "désabusée"], ["mélancolique", "mélancolique"], ["dramatique", "dramatique"],
+    ["susceptible", "susceptible"], ["hautain", "hautaine"], ["sournois", "sournoise"], ["survolté", "survoltée"],
+    ["endormi", "endormie"], ["ébouriffé", "ébouriffée"], ["perplexe", "perplexe"], ["désinvolte", "désinvolte"],
+    ["fourbe", "fourbe"], ["bougon", "bougonne"], ["taquin", "taquine"], ["mal luné", "mal lunée"],
+    ["dodu", "dodue"], ["intrépide", "intrépide"], ["mystérieux", "mystérieuse"], ["capricieux", "capricieuse"],
+    ["prétentieux", "prétentieuse"], ["nonchalant", "nonchalante"], ["excentrique", "excentrique"], ["déchaîné", "déchaînée"],
+    ["hagard", "hagarde"], ["philosophe", "philosophe"], ["gaffeur", "gaffeuse"], ["rancunier", "rancunière"],
+    ["ténébreux", "ténébreuse"], ["insomniaque", "insomniaque"], ["affamé", "affamée"], ["têtu", "têtue"],
+    ["coquet", "coquette"], ["vantard", "vantarde"], ["peureux", "peureuse"], ["sarcastique", "sarcastique"],
+    ["myope", "myope"], ["fanfaron", "fanfaronne"], ["bavard", "bavarde"], ["radin", "radine"],
+    ["blasé", "blasée"], ["surexcité", "surexcitée"], ["chaotique", "chaotique"], ["rebelle", "rebelle"],
+    ["snob", "snob"], ["jaloux", "jalouse"], ["paniqué", "paniquée"], ["froissé", "froissée"]
+  ];
+  function randomNickname() {
+    var r = new Uint32Array(2);
+    try { crypto.getRandomValues(r); } catch (e) { r[0] = Math.random() * 1e9; r[1] = Math.random() * 1e9; }
+    var a = ANIMALS[r[0] % ANIMALS.length], adj = ADJECTIVES[r[1] % ADJECTIVES.length];
+    return a[0] + " " + (a[1] === "f" ? adj[1] : adj[0]);
+  }
+  if (!deviceName) {
+    deviceName = randomNickname();
+    try { localStorage.setItem(DEVICE_KEY, deviceName); } catch (e) {}
+  }
   function setDeviceName(n) {
     deviceName = cleanName(n).slice(0, 30);
     try { localStorage.setItem(DEVICE_KEY, deviceName); } catch (e) {}
@@ -1591,8 +1691,12 @@ body.locked main { opacity: .6; pointer-events: none; }
     swReady().then(subscription).then(registerPush).catch(function () {}).then(showSheetStep);
   });
   $("send-name-input").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); $("send-name-ok").click(); } });
+  $("notif-name-dice").addEventListener("click", function () {
+    $("notif-name").value = randomNickname();
+    if (saveNameFrom($("notif-name"))) notifUi("Surnom enregistré.");
+  });
   $("notif-name-save").addEventListener("click", function () {
-    if (saveNameFrom($("notif-name"))) notifUi("Prénom enregistré.");
+    if (saveNameFrom($("notif-name"))) notifUi("Surnom enregistré.");
   });
 
   function notifUi(msg) {
@@ -1603,7 +1707,7 @@ body.locked main { opacity: .6; pointer-events: none; }
     btn.hidden = perm === "unsupported" || perm === "denied";
     btn.disabled = perm === "granted";
     btn.textContent = perm === "granted" ? "Activées sur ce téléphone" : "Activer sur ce téléphone";
-    $("notif-name-row").hidden = perm !== "granted";
+
     if (document.activeElement !== $("notif-name")) $("notif-name").value = deviceName;
     note.textContent = msg || (perm === "unsupported" ? (isIos ? "Sur iPhone, les notifications ne marchent qu'une fois l'appli ajoutée à l'écran d'accueil, puis ouverte depuis son icône." : "Ce navigateur ne gère pas les notifications.")
       : perm === "denied" ? "Bloquées : autorise-les dans les réglages du téléphone (notifications du site ou de l'appli)."

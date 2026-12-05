@@ -1,5 +1,5 @@
 // Incrémenter VERSION à chaque mise en ligne pour renouveler le cache.
-const VERSION = "courses-v15";
+const VERSION = "courses-v16";
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "icons/badge-96.png"];
 
 self.addEventListener("install", (e) => {
